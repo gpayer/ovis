@@ -15,6 +15,23 @@ export const CODEX_CONTINUE_HINT_RE = /press\s+enter\s+to\s+continue|^\s*enter\s
 // prompt: collapsed ("? 2 questions · 8s" / "alt+↑ to answer") or open on one question
 export const CODEX_QUEUE_HEADER_RE = /^(?:•\s*)?Queued follow-up inputs$/;
 
+const arrows = new Map([["↑", "up"], ["↓", "down"], ["←", "left"], ["→", "right"]]);
+const modifiers = ["ctrl", "alt", "shift"];
+
+// The hint is terminal output. Build one named chord, never a sequence, plain text or
+// a control character (e.g. Ctrl+C). Modified arrows and Alt+alphanumerics work in legacy mode too.
+export function codexQueueKey(chord: string): string | null {
+  if (!/^(?:[a-z]+ *\+ *){1,3}[a-z0-9↑↓←→]+$/i.test(chord)) return null;
+  const parts = chord.toLowerCase().split("+").map(part => part.trim());
+  const key = parts.pop()!;
+  if (parts.length === 1 && parts[0] === "alt" && /^[a-z0-9]$/.test(key)) return `alt+${key}`;
+  // Canonicalize modifier order and reject unknown or repeated modifiers.
+  const mods = modifiers.filter(mod => parts.includes(mod));
+  if (mods.length !== parts.length) return null;
+  const direction = arrows.get(key) ?? key;
+  return /^(up|down|left|right)$/.test(direction) ? [...mods, direction].join("+") : null;
+}
+
 const CODEX_QUEUE_POSITION_RE = /^(\d+) of (\d+)$/;
 
 // request_user_input's hint over several questions: `←/→ to navigate questions` (Codex 0.156 to 0.166)
@@ -278,12 +295,17 @@ function parseCodexAsyncQuestion(screen: string, answer?: string): ParsedPrompt 
   }
   if (!question) return null;
   const at = position as RegExpMatchArray | null;
+  // Codex wraps whole footer tips. Read the entire chord after skip or the option counter,
+  // never the last key of a sequence or a shortcut for "prev question".
+  const footer = wrapped(lines, hintIndex, 4).replace(/ *\+ */g, "+");
+  const back = /\bskip\s+(?:option \d+\/\d+\s+)?(\S+) main prompt(?:\s+\S+ (?:next question|queued messages))?$/i.exec(footer);
   return finishPrompt("codex", {
     kind: "question", title: at ? own("Question {n} of {total}", { n: at[1]!, total: at[2]! }) : own("Question"), question, body: null,
     // Codex keeps working while it asks: the card answers it, never a message typed in the chat
     options, multi_select: false, custom_option_index: options.length, queued: "open",
   }, {
     responder: "codex-async-question", menuLabels, selectedIndex,
+    codexCloseKey: back ? codexQueueKey(back[1]!) : null,
     customMenuIndex: menuLabels.length === 0 ? 0 : menuLabels.length - 1,
   });
 }

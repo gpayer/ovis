@@ -27,7 +27,7 @@ import { cmdPending } from "../approvals/cmd-card.ts";
 import { listPendingPermissions, listPendingQuestionForms, openCodePermissionsRead, openCodeService, withShellInput } from "../agents/opencode/opencode-service.ts";
 import { opencodeSessionId } from "../agents/opencode/opencode.ts";
 import { agentPickerWaits, registry, SCREEN_READ_AGENTS } from "../dialogs/registry.ts";
-import { KEY, type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, own, parsedByPublicPrompt, publicPrompt } from "../dialogs/shared.ts";
+import { type OmoAsk, type ParsedPrompt, type PromptDraft, cleanLine, findLastIndex, finishPrompt, isDivider, own, parsedByPublicPrompt, publicPrompt } from "../dialogs/shared.ts";
 import { liveScreen, parsePrompt } from "../dialogs/live.ts";
 import { servedPagedQuestion } from "../agents/codex/codex-question.ts";
 import { codexAsyncAnswered, codexAsyncAnswerMatches, codexPagedQuestionOpen } from "../dialogs/codex.ts";
@@ -269,7 +269,7 @@ async function queuePath(paneId: string, cwd: string, codexHome?: string): Promi
   return (await codexTranscriptPath(paneId, cwd, store.home, undefined, false, !codexHome))?.path ?? null;
 }
 
-type QueueTarget = "collapsed" | { menu: ParsedPrompt; cursor: number; draft?: string | undefined; answered?: boolean };
+type QueueTarget = "collapsed" | { menu: ParsedPrompt; cursor: number; draft?: string | undefined; answered?: boolean; closeKey?: string };
 
 /** A queued key needs both the original rollout and the expected menu, cursor and draft. */
 export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt, target: QueueTarget): Promise<boolean> {
@@ -285,6 +285,7 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
     // free-form question's) are never taken for more of the question
     const shown = target.draft === undefined ? parsePrompt("codex", screen) : codexAsyncAnswered(screen, target.draft);
     if (shown?.responder !== "codex-async-question" || shown.id !== target.menu.id || shown.selectedIndex !== target.cursor) return false;
+    if (target.closeKey !== undefined && shown.codexCloseKey !== target.closeKey) return false;
     return target.draft === undefined ? shown.menuLabels.at(-1) === target.menu.menuLabels.at(-1)
       : codexAsyncAnswerMatches(screen, target.menu, target.draft);
   };
@@ -740,11 +741,26 @@ export async function readKnownPrompt(
   }
 }
 
+async function pressQueueClose(paneId: string, menu: ParsedPrompt, current: () => boolean, queued: ParsedPrompt | undefined, answered: boolean): Promise<void> {
+  const closeKey = menu.codexCloseKey;
+  if (!closeKey) return;
+  const confirm = async () => {
+    if (queued) return queuedQuestionCurrent(paneId, queued, { menu, cursor: menu.selectedIndex, answered, closeKey });
+    // A question already open in Terminal has no collapsed card to check against.
+    const live = parsePrompt("codex", await liveScreen(paneId));
+    return live?.responder === "codex-async-question" && live.id === menu.id
+      && live.selectedIndex === menu.selectedIndex && live.menuLabels.at(-1) === menu.menuLabels.at(-1)
+      && live.codexCloseKey === closeKey;
+  };
+  await inputController.sendKeys(ovisWriter("card"), paneId, [closeKey], { guard: current, confirm, ...cardKey() }).catch((error: unknown) => {
+    if (!(error instanceof HerdrError) || error.code !== "cancelled") throw error;
+  });
+}
+
 /**
  * After an answer from the chat: if Codex opened its next question, close the queue, so
  * the main prompt has the input back. Only once another question shows (`answered` is the
- * id of the one just answered, which can still be on screen for a moment). alt+↓ elsewhere,
- * on the main prompt or an approval, changes nothing (checked on Codex 0.156.1).
+ * id of the one just answered, which can still be on screen for a moment).
  */
 export async function closeQueue(paneId: string, answered: string, current: () => boolean, queued?: ParsedPrompt): Promise<void> {
   const since = Date.now();
@@ -759,11 +775,7 @@ export async function closeQueue(paneId: string, answered: string, current: () =
         // the question just answered, a moment ago; still there after 600ms, it is its twin
         // (Codex takes the Enter at once, and questions may repeat a title and options)
         if (shown.id === answered && Date.now() - since < 600) continue;
-        const confirm = queued ? () => queuedQuestionCurrent(paneId, queued, { menu: shown, cursor: shown.selectedIndex, answered: true }) : undefined;
-        await inputController.sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue], { guard: current, confirm, ...cardKey() }).catch((error: unknown) => {
-          if (!confirm || !(error instanceof HerdrError) || error.code !== "cancelled") throw error;
-        });
-        return;
+        return pressQueueClose(paneId, shown, current, queued, true);
       }
       if (queuedQuestionCount(screen) > 0 || shown === null) return;
     }
@@ -817,8 +829,8 @@ export async function closeOpenQuestion(paneId: string, current: () => boolean, 
   await admitted(paneId, ovisWriter("card"), () => undefined, async () => {
     const menu = parsePrompt("codex", await liveScreen(paneId));
     if (menu?.responder !== "codex-async-question" || !expected || menu.id !== expected.id) return;
-    const confirm = () => queuedQuestionCurrent(paneId, queued, { menu, cursor: menu.selectedIndex });
-    await inputController.sendKeys(ovisWriter("card"), paneId, [KEY.closeQueue], { guard: current, confirm, ...cardKey() });
+    if (menu.codexCloseKey !== expected.codexCloseKey) return;
+    await pressQueueClose(paneId, menu, current, queued, false);
   });
 }
 

@@ -226,6 +226,46 @@ test.each([
   });
 });
 
+test.each([
+  ["shift+→ main prompt", "shift+right"],
+  ["option 1/3\n  Alt + X main prompt   shift + ← next question", "alt+x"],
+  ["ctrl+c main prompt", null],
+  ["enter alt+q main prompt", null],
+  ["alt+q main prompt   alt+x main prompt", null],
+  ["alt+↓ prev question", null],
+  ["", null],
+] as const)("closes Codex's queue only with the displayed main prompt shortcut (%s)", async (hint, closeKey) => {
+  for (const mismatch of [false, true]) {
+    const questions = ["Which split?", "Which seed?"];
+    await withCodexQueue(questions, questions[mismatch ? 1 : 0]!, async (pane, codexHome, takes) => {
+      pane.onSent = key => {
+        takes(key);
+        pane.screen = pane.screen.replace("alt+↓ main prompt", hint);
+      };
+      const response = await answer((await card(codexHome))!.id, { option_index: 1 }, { codexHome });
+      expect(response.status).toBe(mismatch ? 409 : 200);
+      const sent = mismatch ? ["alt+up"] : ["alt+up", "down", "enter"];
+      expect(pane.sent).toEqual(closeKey ? [...sent, closeKey] : sent);
+    });
+  }
+});
+
+test.each([true, false])("withholds a changed close shortcut (initially collapsed: %s)", async collapsed => {
+  await withCodexQueue(["Which split?", "Which seed?"], "Which split?", async (pane, codexHome, takes) => {
+    if (!collapsed) takes("alt+up");
+    pane.onSent = key => {
+      takes(key);
+      if (key !== "enter") return;
+      let reads = 0;
+      pane.onRead = () => {
+        if (++reads === 2) pane.screen = pane.screen.replace("alt+↓ main prompt", "alt+x main prompt");
+      };
+    };
+    expect((await answer((await card(codexHome))!.id, { option_index: 1 }, { codexHome })).status).toBe(200);
+    expect(pane.sent).toEqual(collapsed ? ["alt+up", "down", "enter"] : ["down", "enter"]);
+  });
+});
+
 test.skipIf(process.platform !== "linux")("opens OmO's pending question on Herdr by the key alone", async () => {
   await withOmo(async (pane) => {
     let at = 0;

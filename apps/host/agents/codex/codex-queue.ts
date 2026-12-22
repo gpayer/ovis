@@ -1,28 +1,10 @@
 import type { QueuedQuestion } from "./codex.ts";
 import type { InteractivePrompt } from "../../../../packages/protocol/protocol.ts";
 import { cleanLine, findLastIndex, finishPrompt, isDivider, normalizeText, own, publicPrompt, type ParsedPrompt } from "../../dialogs/shared.ts";
-import { CODEX_ASYNC_ASK_HINT_RE, CODEX_QUEUE_HEADER_RE } from "../../dialogs/codex.ts";
+import { CODEX_ASYNC_ASK_HINT_RE, CODEX_QUEUE_HEADER_RE, codexQueueKey } from "../../dialogs/codex.ts";
 import { sameText } from "../../dialogs/omo.ts";
 
 const CODEX_QUEUE_COUNT_RE = /^\?\s*(\d+)\s+questions?\b/;
-
-const arrows = new Map([["↑", "up"], ["↓", "down"], ["←", "left"], ["→", "right"]]);
-const modifiers = ["ctrl", "alt", "shift"];
-
-// The hint is terminal output. Build one named chord, never a sequence, plain text or
-// a control character (e.g. Ctrl+C). Modified arrows and Alt+alphanumerics work in legacy mode too.
-function queueOpenKey(hint: string): string | null {
-  const chord = /^((?:[a-z]+\+){1,3}[a-z0-9↑↓←→]+) to answer$/i.exec(hint);
-  if (!chord) return null;
-  const parts = chord[1]!.toLowerCase().split("+");
-  const key = parts.pop()!;
-  if (parts.length === 1 && parts[0] === "alt" && /^[a-z0-9]$/.test(key)) return `alt+${key}`;
-  // Canonicalize modifier order and reject unknown or repeated modifiers.
-  const mods = modifiers.filter(mod => parts.includes(mod));
-  if (mods.length !== parts.length) return null;
-  const direction = arrows.get(key) ?? key;
-  return /^(up|down|left|right)$/.test(direction) ? [...mods, direction].join("+") : null;
-}
 
 interface QueueInfo { count: number; openKey: string | null }
 
@@ -42,7 +24,7 @@ export function codexQueueInfo(screen: string): QueueInfo | null {
   // (the main prompt, not a numbered menu row the parser did not recognise; Codex 0.164 draws
   // the main prompt as » at Ultra reasoning effort, numbered menu rows keep ›)
   if (at < 0 || !/\bto answer$/i.test(lines[at + 1] ?? "") || !/^[›»]\s(?!\d+\.)/.test(lines[at + 2] ?? "")) return null;
-  const openKey = queueOpenKey(lines[at + 1]!);
+  const openKey = codexQueueKey(lines[at + 1]!.replace(/\s+to answer$/i, ""));
   return { count: Number(lines[at]!.match(CODEX_QUEUE_COUNT_RE)![1]), openKey };
 }
 

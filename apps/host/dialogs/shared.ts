@@ -87,10 +87,8 @@ export const KEY = {
   left: "left",
   backtab: "shift+tab",
   backspace: "backspace",
-  // opens Codex's queue on its first question, and closes it back to the main prompt
-  // (herdr's own alt+arrow bindings apply to the keyboard, not to keys sent to the pane)
+  // Opens OmO's pending form. Codex displays its own queue shortcuts.
   openQueue: "alt+up",
-  closeQueue: "alt+down",
 } as const;
 
 type Responder =
@@ -158,6 +156,7 @@ export type ParsedPrompt = InteractivePrompt & {
   resultText?: string;
   catalogChanged?: true;
   responder: Responder;
+  codexCloseKey?: string | null;
   omoQuestion?: { call: string; index: number } | undefined;
   /**
    * An OmO question its call asks alone, and does not wait on: the key OmO files its answer under and its options' labels
