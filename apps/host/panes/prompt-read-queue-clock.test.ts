@@ -45,6 +45,18 @@ describe("a queued Codex question checked while Codex is at work", () => {
     return { queued: parsedByPublicPrompt.get(read.prompt!)!, shown, rollout };
   }
 
+  it("rejects a changed queue binding while the same question remains visible", async () => {
+    const { queued, shown } = await card([collapsed(51)]);
+    shown.list = [collapsed(51).replace("shift+←", "alt+q")];
+    expect(await queuedQuestionCurrent("t9", queued, "collapsed")).toBe(false);
+  });
+
+  it.each(["ctrl+c", "enter", "q", "alt+enter", "alt+q enter", "meta+up", "alt+alt+↑", "alt+unknown"])(
+    "rejects an unsupported or unsafe queue hint (%s)", async hint => {
+      const { queued } = await card([collapsed(51).replace("shift+←", hint)]);
+      expect(await queuedQuestionCurrent("t9", queued, "collapsed")).toBe(false);
+    });
+
   it("holds across a second of Codex's clocks, collapsed or open", async () => {
     const { queued, shown } = await card([collapsed(51), collapsed(52), collapsed(53), collapsed(54)]);
     expect(await queuedQuestionCurrent("t9", queued, "collapsed")).toBe(true);

@@ -531,10 +531,18 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
     });
   }, 6_000);
 
-  test("answers a question of Codex's collapsed queue, and opens no queue for a request given up", async () => {
+  test.each([
+    ["alt+↑", "alt+up"],
+    ["alt+up", "alt+up"],
+    ["shift+←", "shift+left"],
+    ["alt+q", "alt+q"],
+    ["Alt+Z", "alt+z"],
+    ["alt+7", "alt+7"],
+    ["Shift+Ctrl+→", "ctrl+shift+right"],
+  ] as const)("answers Codex's collapsed queue only while the request and shortcut are current (%s)", async (hint, openKey) => {
     // the conversation's earlier answer on screen ties the pane to its rollout (herdr's report alone does not)
     const said = "The training data is split by date, so the evaluation never sees a later example.";
-    const collapsed = `\n\u2022 ${said}\n` + "\n• WAITING\n• Queued follow-up inputs\n  ? 2 questions · 8s\n    alt+↑ to answer\n› Ask Codex to do anything\n  GPT-6-Sol xhigh · ~/lab · Context 97% left\n";
+    const collapsed = `\n\u2022 ${said}\n` + `\n• WAITING\n• Queued follow-up inputs\n  ? 2 questions · 8s\n    ${hint} to answer\n› Ask Codex to do anything\n  GPT-6-Sol xhigh · ~/lab · Context 97% left\n`;
     const open = (at: number) => `\n• Queued follow-up inputs\n  1 of 2\n  Which split?\n  ${at === 0 ? "›" : " "} 1. train\n  ${at === 1 ? "›" : " "} 2. test\n  ${at === 2 ? "›" : " "} 3. Other\n  enter submit   ctrl+] skip   alt+↓ main prompt\n`;
     const item = (payload: unknown) => `${JSON.stringify({ type: "response_item", payload })}\n`;
     const ask = (call: string, count = 1) => item({ type: "function_call", name: "request_user_input_async", call_id: call, arguments: JSON.stringify({ questions: Array.from({ length: count }, () => ({ title: "Which split?", options: ["train", "test"] })) }) });
@@ -544,6 +552,15 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       pane.rollout = join(home, "sessions", "rollout.jsonl");
       pane.cwd = pane.root;
       writeFileSync(pane.rollout, `${JSON.stringify({ type: "session_meta", payload: { id: "t", source: "cli" } })}\n${item({ type: "message", role: "assistant", content: [{ type: "output_text", text: said }] })}${ask("call_1", 2)}`);
+      const original = (await card(home))!;
+      pane.screen = collapsed.replace(hint, hint === "alt+q" ? "alt+↑" : "alt+q");
+      expect((await answer(original.id, { option_index: 1 }, { codexHome: home })).status).toBe(409);
+      expect(pane.sent).toEqual([]);
+      pane.screen = collapsed.replace(hint, "ctrl+c");
+      const unsupported = (await card(home))!;
+      expect((await answer(unsupported.id, { option_index: 1 }, { codexHome: home })).status).toBe(409);
+      expect(pane.sent).toEqual([]);
+      pane.screen = collapsed;
       const queued = (await card(home))!;
       expect(queued.queued).toBe("collapsed");
       let reads = 0;
@@ -562,7 +579,7 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
       expect((await card(home))!.id).toBe(queued.id);
       let at = 0;
       pane.onSent = (sent) => {
-        if (sent === "alt+up") pane.screen = `• ${said}\n` + open(0);
+        if (sent === openKey) pane.screen = `• ${said}\n` + open(0);
         if (sent === "down") {
           at += 1;
           pane.screen = `• ${said}\n` + open(at);
@@ -573,16 +590,16 @@ ${questions[question]!.options.map((label, index) => `│  ${cursor === index ? 
         }
       };
       expect(await answer(queued.id, { option_index: 1 }, { codexHome: home })).toEqual({ status: 200, code: undefined });
-      expect(pane.sent).toEqual(["alt+up", "down", "enter"]);
+      expect(pane.sent).toEqual([openKey, "down", "enter"]);
 
       pane.sent.length = 0;
       pane.screen = collapsed;
       const later = (await card(home))!;
       const other = `• ${said}\n` + open(0).replace("Which split?", "Which metric?");
       pane.replyLostOn = "alt+down";
-      pane.onSent = (sent) => { pane.screen = sent === "alt+up" || sent === "alt+down" ? other : pane.screen; };
+      pane.onSent = (sent) => { pane.screen = sent === openKey || sent === "alt+down" ? other : pane.screen; };
       expect((await answer(later.id, { option_index: 0 }, { codexHome: home })).status).not.toBe(200);
-      expect(pane.sent).toEqual(["alt+up", "alt+down"]);
+      expect(pane.sent).toEqual([openKey, "alt+down"]);
     });
   });
 

@@ -44,7 +44,7 @@ import { recordFor, recordRequest, withAgentRecord } from "./record-cards.ts";
 import { SUGGESTION_READ_MS, claudeHeldIsGrey, claudeInputBoxContent, viewportShowsLive } from "../agents/claude/claude-input.ts";
 import { OMO_FORM_RE, omoAskOf, omoAsksFor } from "../agents/omo/omo-questions.ts";
 import type { AnswerClock } from "./answer-time.ts";
-import { codexQueuedPrompt, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
+import { codexQueueInfo, codexQueuedPrompt, queuedQuestionCount, queueSources } from "../agents/codex/codex-queue.ts";
 import { rolloutHeader } from "../agents/codex/codex-rollout-paths.ts";
 import { agySelection } from "./agy-selection.ts";
 import { selectionCurrent } from "./selection-current.ts";
@@ -277,7 +277,10 @@ export async function queuedQuestionCurrent(paneId: string, queued: ParsedPrompt
   if (!source) return false;
   const rollout = () => queuePath(paneId, source.cwd, source.home);
   const matchesScreen = (screen: string): boolean => {
-    if (target === "collapsed") return queuedQuestionCount(screen) === source.count;
+    if (target === "collapsed") {
+      const info = codexQueueInfo(screen);
+      return info?.count === source.count && source.openKey !== null && info.openKey === source.openKey;
+    }
     // with a draft in its field, the question is read with it, so rows of a draft of several lines (or a
     // free-form question's) are never taken for more of the question
     const shown = target.draft === undefined ? parsePrompt("codex", screen) : codexAsyncAnswered(screen, target.draft);
@@ -776,10 +779,12 @@ export async function closeQueue(paneId: string, answered: string, current: () =
 export async function openQueuedQuestion(paneId: string, queued: ParsedPrompt, current: () => boolean, opens: (open: boolean) => void): Promise<InteractivePrompt | null> {
   // the look that lets the queue open, and what follows, under one admission at the pane's write gate
   return await admitted(paneId, ovisWriter("card"), async () => queuedQuestionCount(await liveScreen(paneId)) === 0 || !current() ? null : undefined, async () => {
+  const openKey = queueSources.get(queued)?.openKey;
+  if (!openKey) return null;
   // told before the key goes: it may be pressed and its reply still be lost
   opens(true);
   const collapsed = () => queuedQuestionCurrent(paneId, queued, "collapsed");
-  await inputController.sendKeys(ovisWriter("card"), paneId, [KEY.openQueue], { guard: current, confirm: collapsed, ...cardKey() });
+  await inputController.sendKeys(ovisWriter("card"), paneId, [openKey], { guard: current, confirm: collapsed, ...cardKey() });
   let correction: ParsedPrompt | undefined;
   for (let attempt = 0; attempt < 20; attempt += 1) {
     await Bun.sleep(100);
